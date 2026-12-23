@@ -1,0 +1,47 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ImageStatus {
+  PROCESSING // stored, waiting in / running through the validation pipeline
+  ACCEPTED
+  REJECTED
+  FAILED // unexpected processing error (not a validation rejection)
+}
+
+model Image {
+  id               String      @id @default(uuid()) @db.Uuid
+  // No auth in scope: an anonymous client-generated session id scopes a user's images.
+  sessionId        String      @db.Uuid
+  originalName     String      @db.VarChar(255)
+  mimeType         String      @db.VarChar(64) // detected from magic bytes, not the client header
+  sizeBytes        Int
+  width            Int?
+  height           Int?
+  status           ImageStatus @default(PROCESSING)
+  rejectionReasons String[]    @default([])
+
+  // Storage keys (S3 object keys or local paths). Never derived from the user's filename.
+  originalKey      String?
+  processedKey     String? // normalised JPEG (HEIC converted, EXIF rotation applied)
+  thumbnailKey     String?
+
+  // Validation signals, kept so thresholds can be tuned later without re-processing.
+  perceptualHash   String?     @db.Char(16) // 64-bit dHash as hex
+  blurScore        Float?
+  faceCount        Int?
+  faceAreaRatio    Float?
+
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  // List a session's images by status, newest first (the main read path).
+  @@index([sessionId, status, createdAt(sort: Desc)])
+  // Similarity check only scans a session's accepted hashes.
+  @@index([sessionId, status, perceptualHash])
+}
